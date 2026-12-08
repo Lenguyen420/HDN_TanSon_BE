@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { randomBytes } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { MongoMemoryServer } = require("mongodb-memory-server");
 let mongo, runtime, app, server, base;
 const sample = {
@@ -8,6 +8,8 @@ const sample = {
   name: "Tên từ SDK",
   avatar: "https://example.com/avatar.jpg",
 };
+const miniAppId = "629753398902689039";
+const webhookKey = randomBytes(32).toString("hex");
 const save = (body) =>
   fetch(base + "/public/zalo-profiles", {
     method: "POST",
@@ -20,6 +22,8 @@ test.before(async () => {
   process.env.JWT_SECRET = randomBytes(48).toString("hex");
   process.env.ADMIN_USERNAME = "";
   process.env.ADMIN_PASSWORD = "";
+  process.env.ZALO_MINI_APP_ID = miniAppId;
+  process.env.ZALO_MINI_APP_API_KEY = webhookKey;
   runtime = await import("../src/main.js");
 });
 test.beforeEach(async () => {
@@ -85,6 +89,7 @@ test("repeat consent updates the unverified profile without overwriting a verifi
 
 test("client cannot submit verified status, privileges, phone claims or unsafe image URLs", async () => {
   for (const payload of [
+    { ...sample, miniAppId: "123" },
     { ...sample, verificationStatus: "verified" },
     { ...sample, linked: true },
     { ...sample, phone: "0900000001" },
@@ -93,4 +98,62 @@ test("client cannot submit verified status, privileges, phone claims or unsafe i
     { ...sample, name: " " },
   ])
     assert.equal((await save(payload)).status, 400);
+});
+
+test("signed Mini App consent revocation clears only the matching SDK profile", async () => {
+  const profiles = app.locals.models.zaloSdkProfiles;
+  const legacy = { ...sample, zaloUserId: "813234567890123456" };
+  const profileKey = miniAppId + ":" + legacy.zaloUserId;
+  assert.equal((await save(legacy)).status, 200);
+  await app.locals.models.zaloUsers.create({
+    _id: legacy.zaloUserId,
+    name: "Verified name",
+  });
+  const response = await save({ ...legacy, miniAppId });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).data.user.id, legacy.zaloUserId);
+  const saved = await profiles.findById(profileKey).lean();
+  assert.ok(saved);
+
+  const event = {
+    event: "user.revoke.consent",
+    userId: legacy.zaloUserId,
+    appId: miniAppId,
+    timestamp: saved.consentReportedAt.getTime(),
+  };
+  const signature = (body) =>
+    createHash("sha256")
+      .update(
+        body.appId + body.event + body.timestamp + body.userId + webhookKey,
+      )
+      .digest("hex");
+  const send = (body, signed = signature(body)) =>
+    fetch(base + "/webhooks/zalo-mini-app", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(signed ? { "X-ZEvent-Signature": signed } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal((await send(event, "")).status, 401);
+  assert.equal((await send(event, "0".repeat(64))).status, 401);
+  assert.equal((await send({ ...event, appId: "123" })).status, 403);
+  assert.equal(
+    (await send({ ...event, timestamp: event.timestamp - 1 })).status,
+    200,
+  );
+  assert.ok(await profiles.exists({ _id: profileKey }));
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await send(event);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { success: true });
+  }
+  assert.equal(await profiles.exists({ _id: profileKey }), null);
+  assert.ok(await profiles.exists({ _id: legacy.zaloUserId }));
+  assert.ok(
+    await app.locals.models.zaloUsers.exists({ _id: legacy.zaloUserId }),
+  );
 });

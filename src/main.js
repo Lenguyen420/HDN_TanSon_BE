@@ -285,7 +285,7 @@ export async function createApp({
       express.json({ limit: "3mb" }),
     );
     app.use(express.json({ limit: "256kb" }));
-    app.use("/api/v1", createApiRateLimiter(), appRouter(services));
+    app.use("/api/v1", createApiRateLimiter(), appRouter(services, config));
     app.use((req, res) =>
       res.status(404).json({ statusCode: 404, message: "Không tìm thấy API." }),
     );

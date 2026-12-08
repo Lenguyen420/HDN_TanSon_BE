@@ -13,6 +13,7 @@ import eventFileRouter from "./eventFileRouter.js";
 import authRouter from "./authRouter.js";
 import zaloOAuthRouter from "./zaloOAuthRouter.js";
 import zaloSdkProfileRouter from "./zaloSdkProfileRouter.js";
+import zaloMiniAppWebhookRouter from "./zaloMiniAppWebhookRouter.js";
 import registrationNotificationRouter from "./registrationNotificationRouter.js";
 import memberRouter from "./memberRouter.js";
 import memberAccessRouter from "./memberAccessRouter.js";
@@ -23,7 +24,7 @@ import healthController from "../controllers/healthController.js";
 import contentRouter from "./contentRouter.js";
 import { contentDefinitions } from "../dto/content.dto.js";
 import settingsRouter from "./settingsRouter.js";
-export default function appRouter(services) {
+export default function appRouter(services, config) {
   const router = Router();
   router.use(partnerRouter(services));
   router.use("/admin/finance", financeRouter(services));
@@ -40,7 +41,11 @@ export default function appRouter(services) {
   router.use("/auth/zalo", zaloOAuthRouter(services));
   router.use("/admin/members", memberRouter(services));
   router.use("/member", memberAccessRouter(services));
-  router.use("/public/zalo-profiles", zaloSdkProfileRouter(services));
+  router.use("/public/zalo-profiles", zaloSdkProfileRouter(services, config));
+  router.use(
+    "/webhooks/zalo-mini-app",
+    zaloMiniAppWebhookRouter(config, services.zaloSdkProfiles),
+  );
   router.get(
     "/public/members",
     validateQuery(membersQuery),

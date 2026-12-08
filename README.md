@@ -80,9 +80,15 @@ Thông báo được suy ra trực tiếp từ bản ghi đăng ký đã commit,
 
 Admin và Mini App polling mỗi 5 giây khi ứng dụng hiển thị, cập nhật ngay khi quay lại tab; đây là cập nhật trong ứng dụng, chưa có push khi đóng Zalo. Không cần WebSocket hoặc tiến trình nền thường trực trên Vercel. Mã theo dõi là bí mật đọc kết quả, gửi trong body POST, không đặt trong URL. Giữ bí mật trên thiết bị; xóa bộ nhớ/đổi thiết bị mất khả năng theo dõi. Hồ sơ cũ không có token không tự nhận kết quả theo luồng này. Triển khai backend trước, sau đó admin và Mini App.
 
+## Webhook Zalo Mini App
+
+Backend nhận `POST /api/v1/webhooks/zalo-mini-app` từ Zalo Open APIs. Cấu hình `ZALO_MINI_APP_ID=629753398902689039` và `ZALO_MINI_APP_API_KEY` bằng API Key của Mini App trên môi trường backend. `ZALO_APP_ID` và `ZALO_APP_SECRET` hiện dùng cho các luồng xác thực riêng. Sau khi triển khai backend, chọn ứng dụng tương ứng trong Mini App Center, vào **Open APIs → Quản lý APIs** và lưu Webhook URL `https://behdntanson.vercel.app/api/v1/webhooks/zalo-mini-app`. [Hướng dẫn cấu hình webhook của Zalo](https://docs.zaloplatforms.com/docs/MA/openApis/open/webhook/intergration-webhook).
+
+Webhook xác minh `X-ZEvent-Signature` theo đặc tả của Zalo và đối chiếu Mini App ID. Với `user.revoke.consent`, backend xóa hồ sơ SDK thuộc cặp Mini App ID và User ID nếu lần lưu hồ sơ diễn ra trước hoặc đúng thời điểm rút quyền. Zalo có thể gửi lại cùng sự kiện. Các bản ghi cũ chưa gắn Mini App ID, hồ sơ xác thực Zalo, hồ sơ đăng ký và hội viên vẫn theo các luồng quản lý dữ liệu tương ứng. Các sự kiện khác có chữ ký hợp lệ được xác nhận đã nhận. [Đặc tả sự kiện rút quyền](https://docs.zaloplatforms.com/docs/MA/openApis/open/webhook/eventRevokeAndRemoveUserData).
+
 ## Mini App: lưu tên/ảnh SDK chưa xác minh
 
-Luồng Mini App hiện tại gọi `POST /api/v1/public/zalo-profiles` sau khi người dùng cho phép `scope.userInfo`. Body chỉ nhận `{zaloUserId, name, avatar}` từ SDK. Backend upsert theo ID do client báo vào collection riêng `zalo_sdk_profiles`, ghi `verificationStatus=unverified`, `source=mini-app-sdk` và thời điểm báo cấp quyền. Không gọi Graph API hoặc cần App Secret cho luồng này, vì vậy có thể tiếp tục dùng backend Vercel. Phần triển khai Việt Nam bên dưới chỉ cần khi sử dụng lại xác thực Zalo phía server.
+Mini App gọi `POST /api/v1/public/zalo-profiles` sau khi người dùng cho phép `scope.userInfo`. Body nhận `{miniAppId, zaloUserId, name, avatar}`. Backend đối chiếu `miniAppId` với cấu hình và upsert theo cặp Mini App ID và User ID trong collection `zalo_sdk_profiles`. Các bản Mini App cũ có thể tiếp tục gửi body thiếu `miniAppId`. Hồ sơ có `verificationStatus=unverified`, `source=mini-app-sdk` và thời điểm báo cấp quyền.
 
 Endpoint không xác thực quyền sở hữu ID hoặc chứng minh việc cấp quyền; dữ liệu client gửi là thông tin tham khảo có thể bị giả mạo, không được dùng để xác thực, liên kết hội viên hoặc cấp quyền admin. Không lưu chung/ghi đè collection `zalo_users` đã xác minh. Endpoint không công khai đọc danh sách hồ sơ, từ chối trường ngoài schema và giới hạn tần suất ghi. Lần cấp quyền tiếp theo cập nhật tên/ảnh cùng ID báo cáo. Ảnh lưu dưới dạng URL, không tải file ảnh về backend. Backend chỉ báo thành công sau khi MongoDB ghi xong.
 
