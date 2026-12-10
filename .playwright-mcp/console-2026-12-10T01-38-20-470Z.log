@@ -1,0 +1,1 @@
+[   27685ms] [ERROR] WebSocket connection to 'ws://127.0.0.1:33176/_next/webpack-hmr?id=SweV7PBYjYiir41fSwcoN' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ webpack-internal:///(app-pages-browser)/./node_modules/next/dist/client/dev/hot-reloader/app/web-socket.js:56
