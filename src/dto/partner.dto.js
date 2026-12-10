@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { partnerTiers } from "../models/Partner.js";
 import {
   baseQuery,
   idSchema,
@@ -28,6 +29,8 @@ const website = z.union([
 ]);
 const fields = {
   name: text(250).min(1),
+  tier: z.enum(partnerTiers).nullable().optional(),
+  tiers: z.array(z.enum(partnerTiers)).max(partnerTiers.length).optional(),
   logo: image.default(""),
   industry: text(250).default(""),
   description: text(5000).default(""),
@@ -94,6 +97,8 @@ export const contributionPatch = z.strictObject(
 export const partnerQuery = z.strictObject({
   ...baseQuery,
   sort: z.enum(["amount", "updated", "name"]).default("amount"),
+  groupBy: z.literal("tier").optional(),
+  tier: z.enum([...partnerTiers, "unranked"]).optional(),
   isPublished: z.enum(["true", "false"]).optional(),
 });
 export const publicPartnerQuery = partnerQuery.omit({ isPublished: true });

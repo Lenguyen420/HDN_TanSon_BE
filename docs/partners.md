@@ -8,6 +8,10 @@ Base URL theo convention dự án: `/api/v1`.
 
 Danh sách hỗ trợ `page`, `limit` (tối đa 100), `search` theo tên và `sort=amount|updated|name`. Admin thêm `isPublished=true|false`. Chi tiết phân trang lịch sử bằng `page`, `limit`; `contributionId` trả thêm `selectedContribution` để thông báo mở được khoản cũ ngoài trang đầu. Chỉ trả khoản thuộc đơn vị và đúng quyền công khai.
 
+POST và PATCH nhận `tiers` là danh sách hạng gồm `main` (Chính), `gold` (Vàng), `silver` (Bạc), `bronze` (Đồng). Gửi `tiers: []` để bỏ hạng hoặc bỏ qua cả hai trường `tiers` và `tier` khi PATCH để giữ các hạng hiện tại. Client cũ vẫn có thể gửi `tier` để chọn một hạng hoặc gửi `tier: null` để bỏ hạng. Nếu gửi cả hai, danh sách `tiers` được ưu tiên. API trả về đầy đủ `tiers` và hạng đứng trước trong `tier` cho client cũ. Danh sách public và admin hỗ trợ lọc theo bất kỳ hạng nào của đơn vị qua `tier`, hoặc dùng `unranked` để lọc hồ sơ chưa phân hạng.
+
+Mini App gửi `groupBy=tier` để xếp Chính, Vàng, Bạc, Đồng rồi Chưa phân hạng trước khi phân trang. Mỗi đơn vị xuất hiện một lần trong mỗi nhóm đã chọn, với `displayTier` cho biết nhóm của dòng đó. `pagination.total` đếm số dòng theo nhóm còn `summary.totalPartners` đếm số đơn vị. Tham số `sort` sắp xếp các đơn vị trong cùng hạng.
+
 Tạo đơn vị và khoản đóng góp cần `requestId` UUID được giữ nguyên khi thử lại cùng thao tác. ID được tạo ổn định theo admin/đơn vị/requestId, MongoDB bảo đảm duy nhất cả khi gửi đồng thời. Gửi cùng requestId với dữ liệu khác trả 409. PATCH cập nhật trường được gửi; ẩn không xóa nội dung đã lưu. Có audit người tạo/sửa/xóa và thời gian; không trả audit, hội viên liên kết, trạng thái gửi hay request hash ra API public.
 
 Khoản bằng tiền: `type=money`, `paymentMethod=cash|bank_transfer`, `amount` nguyên không âm. Hiện vật: `type=in_kind`, `itemName`, `quantity>0`, `estimatedValue` tùy chọn. Cả hai cần `title`, `description`, `contributionDate` YYYY-MM-DD; tùy chọn `eventId`. Tiền tối đa 1.000.000.000.000 VNĐ/khoản. Hiện vật không cộng vào lũy kế tiền.

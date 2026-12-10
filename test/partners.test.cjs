@@ -37,6 +37,7 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     token = login.body.data.accessToken;
     const company = {
       name: "Công ty Đồng hành",
+      tier: "main",
       description: "Giới thiệu không bị mất",
       industry: "Dịch vụ",
       isPublished: true,
@@ -57,6 +58,7 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     ]);
     assert.ok(pair.every((r) => r.status === 201));
     const id = pair[0].body.data.id;
+    assert.equal(pair[0].body.data.tier, "main");
     assert.equal(pair[1].body.data.id, id);
     assert.equal(
       (await req("/admin/partners", "POST", { ...company, name: "Changed" }))
@@ -69,6 +71,32 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
         requestId: randomUUID(),
       })
     ).body.data;
+    assert.equal(draft.tier, null);
+    assert.equal(
+      (await req("/admin/partners", "POST", { ...company, tier: "invalid" }))
+        .status,
+      400,
+    );
+    assert.equal(
+      (await req(`/admin/partners/${id}`, "PATCH", { tier: "invalid" })).status,
+      400,
+    );
+    for (const tier of ["gold", "silver", "bronze"]) {
+      const edited = await req(`/admin/partners/${id}`, "PATCH", { tier });
+      assert.equal(edited.status, 200);
+      assert.equal(edited.body.data.tier, tier);
+      const filtered = await req(`/admin/partners?tier=${tier}`);
+      assert.equal(filtered.status, 200);
+      assert.deepEqual(
+        filtered.body.data.map(({ id, tier }) => ({ id, tier })),
+        [{ id, tier }],
+      );
+    }
+    assert.equal((await req("/admin/partners?tier=invalid")).status, 400);
+    assert.equal(
+      (await req("/admin/partners?tier=main")).body.pagination.total,
+      0,
+    );
     const contribution = (extra = {}) => ({
       title: "Tài trợ Tết",
       type: "money",
@@ -212,6 +240,15 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     );
     const list = await req("/public/partners");
     assert.equal(list.status, 200);
+    assert.equal(list.body.data[0].tier, "bronze");
+    assert.equal(
+      (await req("/public/partners?tier=bronze")).body.pagination.total,
+      1,
+    );
+    assert.equal(
+      (await req("/public/partners?tier=gold")).body.pagination.total,
+      0,
+    );
     assert.equal(list.body.summary.totalAmount, 60000000);
     assert.equal(list.body.summary.contributionCount, 3);
     assert.equal(list.body.summary.inKindCount, 1);
@@ -232,6 +269,7 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     assert.ok(!JSON.stringify(list.body).includes("createdBy"));
     assert.ok(!JSON.stringify(list.body).includes("memberId"));
     const detail = await req(`/partners/${id}`);
+    assert.equal(detail.body.data.tier, "bronze");
     assert.equal(detail.body.data.contributions.length, 3);
     assert.ok(
       detail.body.data.contributions.every(
@@ -311,6 +349,7 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     });
     assert.equal(hidden.body.data.description, company.description);
     assert.equal(hidden.body.data.industry, company.industry);
+    assert.equal(hidden.body.data.tier, "bronze");
     assert.equal((await req(`/public/partners/${id}`)).status, 404);
     assert.equal((await req("/public/partners")).body.summary.totalAmount, 0);
     assert.equal(
@@ -383,11 +422,26 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
     );
     await req(`/admin/partners/${draft.id}`, "DELETE");
     // Legacy published units can be explicitly announced once without recreating them.
-    await app.locals.models.partners.partners.create({
+    await app.locals.models.partners.partners.collection.insertOne({
       _id: "legacy-partner",
       name: "Đơn vị cũ",
       isPublished: true,
     });
+    assert.equal((await req("/partners/legacy-partner")).body.data.tier, null);
+    assert.deepEqual(
+      (await req("/admin/partners?tier=unranked")).body.data.map(
+        (row) => row.id,
+      ),
+      ["legacy-partner"],
+    );
+    const ranked = await req("/admin/partners/legacy-partner", "PATCH", {
+      tier: "gold",
+    });
+    assert.equal(ranked.body.data.tier, "gold");
+    const cleared = await req("/admin/partners/legacy-partner", "PATCH", {
+      tier: null,
+    });
+    assert.equal(cleared.body.data.tier, null);
     assert.equal(
       (await req("/public/notification-feed?source=partners")).body.pagination
         .total,
@@ -406,6 +460,103 @@ test("partners: admin authorization, public totals, soft deletion, idempotency, 
         .total,
       1,
     );
+    await app.locals.models.partners.partners.insertMany([
+      {
+        _id: "first-main",
+        name: "Z hạng chính",
+        tier: "main",
+        isPublished: true,
+      },
+      {
+        _id: "second-gold",
+        name: "Y hạng vàng",
+        tier: "gold",
+        isPublished: true,
+      },
+      {
+        _id: "first-gold",
+        name: "B hạng vàng",
+        tier: "gold",
+        isPublished: true,
+      },
+      {
+        _id: "visible-silver",
+        name: "C hạng bạc",
+        tier: "silver",
+        isPublished: true,
+      },
+      {
+        _id: "visible-bronze",
+        name: "A hạng đồng",
+        tier: "bronze",
+        isPublished: true,
+      },
+      {
+        _id: "hidden-main",
+        name: "A hạng chính",
+        tier: "main",
+        isPublished: false,
+      },
+    ]);
+    const grouped = "/public/partners?groupBy=tier&sort=name&limit=3";
+    const firstPage = await req(grouped + "&page=1");
+    const secondPage = await req(grouped + "&page=2");
+    assert.equal(firstPage.status, 200);
+    assert.equal(secondPage.status, 200);
+    assert.deepEqual(
+      firstPage.body.data.map((row) => row.id),
+      ["first-main", "first-gold", "second-gold"],
+    );
+    assert.deepEqual(
+      secondPage.body.data.map((row) => row.id),
+      ["visible-silver", "visible-bronze", "legacy-partner"],
+    );
+    assert.ok(firstPage.body.data.every((row) => !("tierOrder" in row)));
+    assert.equal((await req("/public/partners?groupBy=invalid")).status, 400);
+    const multiple = await req("/admin/partners", "POST", {
+      name: "Bạc và Đồng",
+      tiers: ["bronze", "silver", "silver"],
+      requestId: randomUUID(),
+      isPublished: true,
+    });
+    assert.equal(multiple.status, 201);
+    assert.deepEqual(multiple.body.data.tiers, ["silver", "bronze"]);
+    assert.equal(multiple.body.data.tier, "silver");
+    const multiId = multiple.body.data.id;
+    const renamed = await req(`/admin/partners/${multiId}`, "PATCH", {
+      name: "Đơn vị Bạc và Đồng",
+    });
+    assert.deepEqual(renamed.body.data.tiers, ["silver", "bronze"]);
+    const regular = await req("/public/partners");
+    assert.equal(
+      regular.body.data.filter((row) => row.id === multiId).length,
+      1,
+    );
+    const withGroups = await req("/public/partners?groupBy=tier&limit=100");
+    assert.deepEqual(
+      withGroups.body.data
+        .filter((row) => row.id === multiId)
+        .map((row) => row.displayTier),
+      ["silver", "bronze"],
+    );
+    assert.equal(
+      withGroups.body.pagination.total,
+      regular.body.pagination.total + 1,
+    );
+    assert.equal(
+      withGroups.body.summary.totalPartners,
+      regular.body.summary.totalPartners,
+    );
+    for (const tier of ["silver", "bronze"]) {
+      const filtered = await req(`/public/partners?groupBy=tier&tier=${tier}`);
+      assert.ok(filtered.body.data.some((row) => row.id === multiId));
+      assert.ok(filtered.body.data.every((row) => row.displayTier === tier));
+    }
+    const clearedMultiple = await req(`/admin/partners/${multiId}`, "PATCH", {
+      tiers: [],
+    });
+    assert.deepEqual(clearedMultiple.body.data.tiers, []);
+    assert.equal(clearedMultiple.body.data.tier, null);
   } finally {
     if (app) await runtime.closeApp(app, server);
     if (mongo) await mongo.stop();

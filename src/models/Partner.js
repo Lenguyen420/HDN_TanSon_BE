@@ -1,4 +1,6 @@
 import { Schema } from "mongoose";
+export const partnerTiers = ["main", "gold", "silver", "bronze"];
+
 export default function createPartnerModels(connection) {
   const audit = new Schema(
     { action: String, actorId: String, at: Date },
@@ -17,6 +19,8 @@ export default function createPartnerModels(connection) {
     {
       ...common,
       name: { type: String, required: true },
+      tier: { type: String, enum: [...partnerTiers, null], default: null },
+      tiers: { type: [String], enum: partnerTiers, default: undefined },
       logo: String,
       industry: String,
       description: String,

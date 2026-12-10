@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { contributionData } from "../dto/partner.dto.js";
+import { partnerTiers } from "../models/Partner.js";
 import {
   BadRequestError,
   ConflictError,
@@ -30,6 +31,17 @@ const output = (row) => {
   const { _id, ...rest } = row;
   return { id: _id, ...rest };
 };
+const partnerOutput = (row) => {
+  const tiers = row.tiers ?? (row.tier ? [row.tier] : []);
+  return { ...output(row), tier: tiers[0] ?? null, tiers };
+};
+function partnerValues(input) {
+  const { tier, tiers, sendNotification, ...fields } = input;
+  if (tiers === undefined && tier === undefined) return fields;
+  const selected = tiers ?? (tier ? [tier] : []);
+  const ordered = partnerTiers.filter((value) => selected.includes(value));
+  return { ...fields, tier: ordered[0] ?? null, tiers: ordered };
+}
 const audit = (action, actorId) => ({ action, actorId, at: new Date() });
 export class PartnerService {
   constructor(models, members, events, images) {
@@ -142,8 +154,26 @@ export class PartnerService {
     };
   }
   async list(query, admin = false) {
+    const groupByTier = query.groupBy === "tier";
+    const selectedTier = query.tier === "unranked" ? null : query.tier;
+    const sort =
+      query.sort === "name"
+        ? { name: 1, _id: 1 }
+        : query.sort === "updated"
+          ? { updatedAt: -1, _id: 1 }
+          : { totalAmount: -1, _id: 1 };
     const filter = {
       deletedAt: null,
+      ...(selectedTier === null
+        ? { $or: [{ tiers: { $size: 0 } }, { tiers: null, tier: null }] }
+        : selectedTier
+          ? {
+              $or: [
+                { tiers: selectedTier },
+                { tiers: null, tier: selectedTier },
+              ],
+            }
+          : {}),
       ...(!admin
         ? { isPublished: true }
         : query.isPublished
@@ -186,14 +216,42 @@ export class PartnerService {
           ...(!admin ? publicFields : {}),
         },
       },
+      ...(groupByTier
+        ? [
+            {
+              $set: {
+                displayTier: {
+                  $ifNull: ["$tiers", { $cond: ["$tier", ["$tier"], []] }],
+                },
+              },
+            },
+            {
+              $unwind: {
+                path: "$displayTier",
+                preserveNullAndEmptyArrays: true,
+              },
+            },
+            ...(query.tier ? [{ $match: { displayTier: selectedTier } }] : []),
+            {
+              $set: {
+                displayTier: { $ifNull: ["$displayTier", null] },
+                tierOrder: {
+                  $switch: {
+                    branches: partnerTiers.map((tier, index) => ({
+                      case: { $eq: ["$displayTier", tier] },
+                      then: index,
+                    })),
+                    default: partnerTiers.length,
+                  },
+                },
+              },
+            },
+          ]
+        : []),
       {
-        $sort:
-          query.sort === "name"
-            ? { name: 1, _id: 1 }
-            : query.sort === "updated"
-              ? { updatedAt: -1, _id: 1 }
-              : { totalAmount: -1, _id: 1 },
+        $sort: { ...(groupByTier ? { tierOrder: 1 } : {}), ...sort },
       },
+      ...(groupByTier ? [{ $unset: "tierOrder" }] : []),
       {
         $facet: {
           data: [
@@ -237,7 +295,7 @@ export class PartnerService {
     ];
     const [result] = await this.partners.aggregate(pipeline);
     return {
-      data: result.data.map(output),
+      data: result.data.map(partnerOutput),
       pagination: {
         page: query.page,
         limit: query.limit,
@@ -270,7 +328,7 @@ export class PartnerService {
       delete row[key];
     return {
       data: {
-        ...output(row),
+        ...partnerOutput(row),
         totalAmount: totals[0]?.totalAmount || 0,
         contributionCount: totals[0]?.contributionCount || 0,
         contributions: history.map(output),
@@ -300,11 +358,11 @@ export class PartnerService {
         throw new ConflictError("Mã yêu cầu đã được sử dụng cho dữ liệu khác.");
       if (existing.deletedAt)
         throw new ConflictError("Yêu cầu này đã được xử lý và xóa.");
-      return this.result(existing);
+      return this.result(existing, kind);
     }
     if (partnerId) await this.partner(partnerId, true);
-    const values = kind === "partner" ? { ...input } : this.normalize(input);
-    if (kind === "partner") delete values.sendNotification;
+    const values =
+      kind === "partner" ? partnerValues(input) : this.normalize(input);
     if (kind === "partner" && input.sendNotification && !values.isPublished)
       throw new BadRequestError("Công khai đơn vị trước khi gửi thông báo.");
     await this.references(values);
@@ -340,19 +398,19 @@ export class PartnerService {
             }
           : {}),
       });
-      return this.result(row.toObject());
+      return this.result(row.toObject(), kind);
     } catch (e) {
       await Promise.all(prepared.map((p) => this.images.discard(p)));
       if (e.code === 11000) {
         const row = await model.findById(id).lean();
-        if (row?.requestHash === requestHash) return this.result(row);
+        if (row?.requestHash === requestHash) return this.result(row, kind);
       }
       throw e;
     }
   }
-  result(row) {
+  result(row, kind) {
     const { requestHash, ...rest } = row;
-    return { data: output(rest) };
+    return { data: kind === "partner" ? partnerOutput(rest) : output(rest) };
   }
   normalize(input) {
     const value = contributionData.parse(input);
@@ -413,7 +471,7 @@ export class PartnerService {
     const values = remove
       ? { deletedAt: new Date(), isPublished: false }
       : kind === "partner"
-        ? { ...input }
+        ? partnerValues(input)
         : this.normalize({
             ...Object.fromEntries(
               Object.keys(contributionData.shape)
@@ -422,7 +480,6 @@ export class PartnerService {
             ),
             ...input,
           });
-    if (kind === "partner") delete values.sendNotification;
     await this.references(values);
     const prepared = [];
     try {
@@ -475,7 +532,7 @@ export class PartnerService {
         .lean();
       if (!row)
         throw new ConflictError("Dữ liệu vừa thay đổi. Vui lòng tải lại.");
-      return this.result(row);
+      return this.result(row, kind);
     } catch (e) {
       await Promise.all(prepared.map((p) => this.images.discard(p)));
       throw e;
