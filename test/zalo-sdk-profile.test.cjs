@@ -16,6 +16,15 @@ const save = (body) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+const deviceRequest = (method, body, token) =>
+  fetch(base + "/public/zalo-profiles/me", {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
 test.before(async () => {
   mongo = await MongoMemoryServer.create();
   process.env.MONGODB_URI = mongo.getUri("zalo_sdk_profile_isolated_test");
@@ -100,6 +109,62 @@ test("client cannot submit verified status, privileges, phone claims or unsafe i
     assert.equal((await save(payload)).status, 400);
 });
 
+test("private device profile keeps partial edits across consent syncs", async () => {
+  const token = randomBytes(32).toString("hex");
+  const otherToken = randomBytes(32).toString("hex");
+  const id = { zaloUserId: sample.zaloUserId };
+  assert.equal((await deviceRequest("POST", sample, token)).status, 200);
+  assert.equal(
+    (await deviceRequest("PATCH", { ...id, name: "Tên riêng" })).status,
+    401,
+  );
+  assert.equal(
+    (await deviceRequest("PATCH", { ...id, name: "Tên riêng" }, otherToken))
+      .status,
+    404,
+  );
+  assert.equal(
+    (
+      await deviceRequest(
+        "PATCH",
+        { ...id, avatar: "data:image/jpeg;base64,SGVsbG8=" },
+        token,
+      )
+    ).status,
+    400,
+  );
+  const renamed = await deviceRequest(
+    "PATCH",
+    { ...id, name: " Tên riêng " },
+    token,
+  );
+  assert.equal(renamed.status, 200);
+  assert.equal((await renamed.json()).data.user.avatar, sample.avatar);
+
+  const avatar =
+    "data:image/jpeg;base64," +
+    Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9", "hex").toString(
+      "base64",
+    );
+  const changed = await deviceRequest("PATCH", { ...id, avatar }, token);
+  assert.equal(changed.status, 200);
+  assert.equal((await changed.json()).data.user.name, "Tên riêng");
+
+  await save({ ...sample, miniAppId, name: "Tên SDK từ bản cũ" });
+  const resumed = await deviceRequest(
+    "POST",
+    { ...sample, name: "Tên mới từ Zalo", avatar: "" },
+    token,
+  );
+  const { data } = await resumed.json();
+  assert.equal(data.user.name, "Tên riêng");
+  assert.equal(data.user.avatar, avatar);
+  assert.equal(data.sdkAvatar, "");
+  assert.equal(data.linked, false);
+  const differentDevice = await deviceRequest("POST", sample, otherToken);
+  assert.equal((await differentDevice.json()).data.user.name, sample.name);
+});
+
 test("signed Mini App consent revocation clears only the matching SDK profile", async () => {
   const profiles = app.locals.models.zaloSdkProfiles;
   const legacy = { ...sample, zaloUserId: "813234567890123456" };
@@ -114,12 +179,17 @@ test("signed Mini App consent revocation clears only the matching SDK profile", 
   assert.equal((await response.json()).data.user.id, legacy.zaloUserId);
   const saved = await profiles.findById(profileKey).lean();
   assert.ok(saved);
+  const deviceToken = randomBytes(32).toString("hex");
+  assert.equal((await deviceRequest("POST", legacy, deviceToken)).status, 200);
+  const deviceKey =
+    profileKey + ":" + createHash("sha256").update(deviceToken).digest("hex");
+  const deviceProfile = await profiles.findById(deviceKey).lean();
 
   const event = {
     event: "user.revoke.consent",
     userId: legacy.zaloUserId,
     appId: miniAppId,
-    timestamp: saved.consentReportedAt.getTime(),
+    timestamp: deviceProfile.consentReportedAt.getTime(),
   };
   const signature = (body) =>
     createHash("sha256")
@@ -141,7 +211,8 @@ test("signed Mini App consent revocation clears only the matching SDK profile", 
   assert.equal((await send(event, "0".repeat(64))).status, 401);
   assert.equal((await send({ ...event, appId: "123" })).status, 403);
   assert.equal(
-    (await send({ ...event, timestamp: event.timestamp - 1 })).status,
+    (await send({ ...event, timestamp: saved.consentReportedAt.getTime() - 1 }))
+      .status,
     200,
   );
   assert.ok(await profiles.exists({ _id: profileKey }));
@@ -152,6 +223,17 @@ test("signed Mini App consent revocation clears only the matching SDK profile", 
     assert.deepEqual(await result.json(), { success: true });
   }
   assert.equal(await profiles.exists({ _id: profileKey }), null);
+  assert.equal(await profiles.exists({ _id: deviceKey }), null);
+  assert.equal(
+    (
+      await deviceRequest(
+        "PATCH",
+        { zaloUserId: legacy.zaloUserId, name: "Đã rút quyền" },
+        deviceToken,
+      )
+    ).status,
+    404,
+  );
   assert.ok(await profiles.exists({ _id: legacy.zaloUserId }));
   assert.ok(
     await app.locals.models.zaloUsers.exists({ _id: legacy.zaloUserId }),

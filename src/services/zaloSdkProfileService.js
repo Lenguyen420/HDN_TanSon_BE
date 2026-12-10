@@ -1,9 +1,34 @@
+import { createHash } from "node:crypto";
+import { NotFoundError } from "../utils/httpError.js";
+
+function profileKey(miniAppId, zaloUserId, deviceToken) {
+  const key = miniAppId ? `${miniAppId}:${zaloUserId}` : zaloUserId;
+  if (!deviceToken) return key;
+  return `${key}:${createHash("sha256").update(deviceToken).digest("hex")}`;
+}
+
+function presentProfile(profile, zaloUserId, editable) {
+  return {
+    zaloUserId,
+    verificationStatus: "unverified",
+    linked: false,
+    member: null,
+    ...(editable ? { sdkAvatar: profile.avatar } : {}),
+    user: {
+      id: zaloUserId,
+      name: profile.displayName ?? profile.name,
+      avatar: profile.customAvatar ?? profile.avatar,
+      phone: null,
+    },
+  };
+}
+
 export class ZaloSdkProfileService {
   constructor(profiles) {
     this.profiles = profiles;
   }
-  async save({ miniAppId, zaloUserId, name, avatar }) {
-    const _id = miniAppId ? `${miniAppId}:${zaloUserId}` : zaloUserId;
+  async save({ miniAppId, zaloUserId, name, avatar }, deviceToken) {
+    const _id = profileKey(miniAppId, zaloUserId, deviceToken);
     const update = { $set: { name, avatar, consentReportedAt: new Date() } };
     let profile;
     try {
@@ -24,23 +49,32 @@ export class ZaloSdkProfileService {
         })
         .lean();
     }
-    return {
-      zaloUserId,
-      verificationStatus: "unverified",
-      linked: false,
-      member: null,
-      user: {
-        id: zaloUserId,
-        name: profile.name,
-        avatar: profile.avatar,
-        phone: null,
-      },
+    return presentProfile(profile, zaloUserId, Boolean(deviceToken));
+  }
+
+  async edit({ miniAppId, zaloUserId, name, avatar }, deviceToken) {
+    const _id = profileKey(miniAppId, zaloUserId, deviceToken);
+    const changes = {
+      ...(name === undefined ? {} : { displayName: name }),
+      ...(avatar === undefined ? {} : { customAvatar: avatar }),
     };
+    const profile = await this.profiles
+      .findOneAndUpdate(
+        { _id },
+        { $set: changes },
+        { new: true, runValidators: true },
+      )
+      .lean();
+    if (!profile)
+      throw new NotFoundError(
+        "Chưa có hồ sơ trên thiết bị này. Vui lòng xác nhận lại thông tin Zalo.",
+      );
+    return presentProfile(profile, zaloUserId, true);
   }
 
   async revokeConsent(miniAppId, zaloUserId, timestamp) {
-    await this.profiles.deleteOne({
-      _id: `${miniAppId}:${zaloUserId}`,
+    await this.profiles.deleteMany({
+      _id: { $regex: `^${miniAppId}:${zaloUserId}(?::[a-f0-9]{64})?$` },
       consentReportedAt: { $lte: new Date(timestamp) },
     });
   }

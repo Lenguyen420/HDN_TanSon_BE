@@ -88,11 +88,15 @@ Webhook xác minh `X-ZEvent-Signature` theo đặc tả của Zalo và đối ch
 
 ## Mini App: lưu tên/ảnh SDK chưa xác minh
 
-Mini App gọi `POST /api/v1/public/zalo-profiles` sau khi người dùng cho phép `scope.userInfo`. Body nhận `{miniAppId, zaloUserId, name, avatar}`. Backend đối chiếu `miniAppId` với cấu hình và upsert theo cặp Mini App ID và User ID trong collection `zalo_sdk_profiles`. Các bản Mini App cũ có thể tiếp tục gửi body thiếu `miniAppId`. Hồ sơ có `verificationStatus=unverified`, `source=mini-app-sdk` và thời điểm báo cấp quyền.
+Các bản Mini App cũ gọi `POST /api/v1/public/zalo-profiles` sau khi người dùng cho phép `scope.userInfo`. Body nhận `{miniAppId, zaloUserId, name, avatar}`. Backend đối chiếu `miniAppId` với cấu hình và upsert theo cặp Mini App ID và User ID trong collection `zalo_sdk_profiles`. Endpoint vẫn chấp nhận body thiếu `miniAppId`. Hồ sơ có `verificationStatus=unverified`, `source=mini-app-sdk` và thời điểm báo cấp quyền.
 
 Endpoint không xác thực quyền sở hữu ID hoặc chứng minh việc cấp quyền; dữ liệu client gửi là thông tin tham khảo có thể bị giả mạo, không được dùng để xác thực, liên kết hội viên hoặc cấp quyền admin. Không lưu chung/ghi đè collection `zalo_users` đã xác minh. Endpoint không công khai đọc danh sách hồ sơ, từ chối trường ngoài schema và giới hạn tần suất ghi. Lần cấp quyền tiếp theo cập nhật tên/ảnh cùng ID báo cáo. Ảnh lưu dưới dạng URL, không tải file ảnh về backend. Backend chỉ báo thành công sau khi MongoDB ghi xong.
 
 Không cần chuyển VPS để dùng chế độ lưu SDK này. Deploy lại cả backend và Mini App; kiểm tra request `/public/zalo-profiles` trả HTTP 200, `verificationStatus: unverified`, `linked: false`, `member: null` và bản ghi trong Atlas → `zalo_sdk_profiles`.
+
+Mini App hiện dùng `POST /api/v1/public/zalo-profiles/me` sau khi SDK xác nhận quyền `scope.userInfo`. Body nhận `{zaloUserId, name, avatar}`. Header `Authorization: Bearer <mã thiết bị>` chứa mã ngẫu nhiên 32 byte dưới dạng 64 ký tự hex. Backend dùng `ZALO_MINI_APP_ID` từ cấu hình và lưu theo Mini App ID, Zalo User ID và giá trị băm của mã thiết bị.
+
+`PATCH /api/v1/public/zalo-profiles/me` dùng cùng mã và nhận `{zaloUserId, name?, avatar?}`. Có thể cập nhật từng trường. Ảnh mới là JPEG dạng data URL tối đa 200.000 ký tự. Khi SDK gửi lại tên và ảnh Zalo, API vẫn trả tên và ảnh đã chỉnh sửa nếu có. Mất mã khi xóa dữ liệu Mini App hoặc chuyển thiết bị sẽ tạo hồ sơ riêng. Webhook rút quyền xóa các bản ghi tương ứng của người dùng trên các thiết bị theo thời điểm sự kiện.
 
 ## Lỗi Zalo -501 và triển khai backend tại Việt Nam
 

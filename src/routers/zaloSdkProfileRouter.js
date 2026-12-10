@@ -2,7 +2,11 @@ import { Router } from "express";
 import { z } from "zod";
 import { createRateLimiter } from "../middlewares/rateLimit.js";
 import { validateBody } from "../middlewares/validateRequest.js";
-import { BadRequestError } from "../utils/httpError.js";
+import {
+  BadRequestError,
+  HttpError,
+  UnauthorizedError,
+} from "../utils/httpError.js";
 
 const schema = z.strictObject({
   miniAppId: z
@@ -28,6 +32,34 @@ const schema = z.strictObject({
   ]),
 });
 
+const customAvatar = z
+  .string()
+  .max(200000)
+  .refine((value) => {
+    const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+      value,
+    );
+    if (!match) return false;
+    const bytes = Buffer.from(match[1], "base64");
+    return (
+      bytes.length >= 12 &&
+      bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex")) &&
+      bytes.subarray(-2).equals(Buffer.from("ffd9", "hex")) &&
+      bytes.toString("base64") === match[1]
+    );
+  }, "Ảnh đại diện JPG không hợp lệ hoặc quá lớn.");
+
+const deviceProfile = schema.omit({ miniAppId: true });
+const profileChanges = z
+  .strictObject({
+    zaloUserId: schema.shape.zaloUserId,
+    name: schema.shape.name.optional(),
+    avatar: customAvatar.optional(),
+  })
+  .refine(({ name, avatar }) => name !== undefined || avatar !== undefined, {
+    message: "Vui lòng cập nhật tên hoặc ảnh đại diện.",
+  });
+
 export default function zaloSdkProfileRouter(services, config) {
   const router = Router();
   router.use(createRateLimiter(10));
@@ -42,6 +74,34 @@ export default function zaloSdkProfileRouter(services, config) {
     )
       throw new BadRequestError("Mini App ID không khớp.");
     res.json({ data: await services.zaloSdkProfiles.save(req.body) });
+  });
+  router.use("/me", (req, res, next) => {
+    const match = /^Bearer ([a-f0-9]{64})$/.exec(
+      req.get("Authorization") || "",
+    );
+    if (!match) throw new UnauthorizedError("Thiếu mã hồ sơ của thiết bị.");
+    const miniAppId = config.get("ZALO_MINI_APP_ID");
+    if (!/^\d{1,100}$/.test(miniAppId || ""))
+      throw new HttpError(503, "Máy chủ chưa cấu hình hồ sơ Mini App.");
+    res.locals.miniAppId = miniAppId;
+    res.locals.deviceToken = match[1];
+    next();
+  });
+  router.post("/me", validateBody(deviceProfile), async (req, res) => {
+    res.json({
+      data: await services.zaloSdkProfiles.save(
+        { ...req.body, miniAppId: res.locals.miniAppId },
+        res.locals.deviceToken,
+      ),
+    });
+  });
+  router.patch("/me", validateBody(profileChanges), async (req, res) => {
+    res.json({
+      data: await services.zaloSdkProfiles.edit(
+        { ...req.body, miniAppId: res.locals.miniAppId },
+        res.locals.deviceToken,
+      ),
+    });
   });
   return router;
 }
