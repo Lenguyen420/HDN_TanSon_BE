@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { getZaloMiniAppId } from "../config/zaloMiniApp.js";
+import { idSchema } from "../dto/member.dto.js";
+import { selfProfileSchema } from "../dto/registration.dto.js";
 import { createRateLimiter } from "../middlewares/rateLimit.js";
 import { validateBody } from "../middlewares/validateRequest.js";
 import { BadRequestError, UnauthorizedError } from "../utils/httpError.js";
@@ -52,10 +54,23 @@ const profileChanges = z
     zaloUserId: schema.shape.zaloUserId,
     name: schema.shape.name.optional(),
     avatar: customAvatar.optional(),
+    memberRegistration: z
+      .strictObject({
+        id: idSchema,
+        tokens: selfProfileSchema.shape.tokens,
+      })
+      .optional(),
   })
   .refine(({ name, avatar }) => name !== undefined || avatar !== undefined, {
     message: "Vui lòng cập nhật tên hoặc ảnh đại diện.",
-  });
+  })
+  .refine(
+    ({ memberRegistration, avatar }) =>
+      !memberRegistration || avatar !== undefined,
+    {
+      message: "Vui lòng chọn ảnh đại diện để đồng bộ với hồ sơ hội viên.",
+    },
+  );
 
 export default function zaloSdkProfileRouter(services, config) {
   const router = Router();

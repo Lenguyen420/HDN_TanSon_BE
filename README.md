@@ -98,6 +98,8 @@ Mini App hiện dùng `POST /api/v1/public/zalo-profiles/me` sau khi SDK xác nh
 
 `PATCH /api/v1/public/zalo-profiles/me` dùng cùng mã và nhận `{zaloUserId, name?, avatar?}`. Có thể cập nhật từng trường. Ảnh mới là JPEG dạng data URL tối đa 200.000 ký tự. Khi SDK gửi lại tên và ảnh Zalo, API vẫn trả tên và ảnh đã chỉnh sửa nếu có. Mất mã khi xóa dữ liệu Mini App hoặc chuyển thiết bị sẽ tạo hồ sơ riêng. Webhook rút quyền xóa các bản ghi tương ứng của người dùng trên các thiết bị theo thời điểm sự kiện.
 
+Khi đổi ảnh và thiết bị có mã theo dõi của hồ sơ hội viên đang hoạt động, Mini App gửi thêm `memberRegistration: {id, tokens}` trong cùng yêu cầu. Backend lưu ảnh cho hồ sơ cá nhân, hồ sơ đăng ký và danh bạ hội viên trong cùng giao dịch. Phản hồi có `memberAvatar: {registrationId, memberId, avatar}`, trong đó `avatar` là đường dẫn ảnh trên máy chủ. Tên hiển thị do người dùng chỉnh sửa chỉ áp dụng cho hồ sơ cá nhân.
+
 ## Lỗi Zalo -501 và triển khai backend tại Việt Nam
 
 Mã `-501` từ `graph.zalo.me` nghĩa là Zalo hạn chế thông tin cá nhân vì IP gọi API không nằm trong Việt Nam, không phải token người dùng hết hạn. Backend trả HTTP 503 với hướng dẫn phù hợp và không ghi hồ sơ chưa xác minh. Nguồn: https://stc-developers.zdn.vn/docs/v2/social-api/tham-khao/ma-loi.

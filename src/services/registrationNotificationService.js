@@ -261,4 +261,41 @@ export class RegistrationNotificationService {
     });
     return this.applicant(tokens);
   }
+
+  async replaceMemberAvatar({ id, tokens }, avatar, session) {
+    const hashes = tokens.map((token) =>
+      createHash("sha256").update(token).digest("hex"),
+    );
+    const registration = await this.registrations
+      .findOneAndUpdate(
+        {
+          _id: id,
+          notificationTokenHash: { $in: hashes },
+          deletedAt: null,
+          status: "approved",
+        },
+        { $set: { avatar } },
+        { new: true, session },
+      )
+      .lean();
+    if (!registration)
+      throw new NotFoundError(
+        "Không tìm thấy hồ sơ hội viên đã duyệt hoặc mã theo dõi không hợp lệ.",
+      );
+    const member = await this.members.updateOne(
+      {
+        _id: registration.memberId,
+        sourceRegistrationId: id,
+        status: "active",
+        deletedAt: null,
+      },
+      { $set: { avatar } },
+      { session },
+    );
+    if (!member.matchedCount)
+      throw new ConflictError(
+        "Hồ sơ hội viên không còn hoạt động. Vui lòng liên hệ Hội.",
+      );
+    return { registrationId: id, memberId: registration.memberId, avatar };
+  }
 }

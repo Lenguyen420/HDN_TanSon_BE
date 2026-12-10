@@ -35,6 +35,7 @@ test.before(async () => {
   process.env.JWT_SECRET = secret();
   process.env.ADMIN_USERNAME = "notification_admin";
   process.env.ADMIN_PASSWORD = password;
+  process.env.IMAGE_STORAGE = "mongodb";
   runtime = await import("../src/main.js");
   app = await runtime.createApp();
   server = await runtime.listen(app, 0, "127.0.0.1");
@@ -333,6 +334,80 @@ test("registration portrait reaches member directories and legacy portrait sync 
     ).avatar,
     member.avatar,
   );
+});
+
+test("a personal avatar updates an owned active member and serves the image in the directory", async () => {
+  await runtime.closeApp(app, server);
+  app = await runtime.createApp();
+  server = await runtime.listen(app, 0, "127.0.0.1");
+  base = "http://127.0.0.1:" + server.address().port + "/api/v1";
+  const token = secret();
+  const deviceToken = secret();
+  const endpoint = "/public/zalo-profiles/me";
+  const user = {
+    zaloUserId: "123456789",
+    name: "Người dùng Mini App",
+    avatar: "https://example.com/zalo.jpg",
+  };
+  const sent = await submit(token, "Tên trong danh bạ");
+  assert.equal(sent.status, 201);
+  const registrationId = sent.body.data.id;
+  const approval = await request(
+    `/admin/registrations/${registrationId}/approve`,
+    "POST",
+    {},
+    admin,
+  );
+  assert.equal(approval.status, 200);
+  const memberId = approval.body.data.memberId;
+  await app.locals.models.members.updateOne(
+    { _id: memberId },
+    { $set: { avatar: "https://example.com/old.jpg", isBoard: true } },
+  );
+  assert.equal((await request(endpoint, "POST", user, deviceToken)).status, 200);
+  const bytes = Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9", "hex");
+  const avatar = "data:image/jpeg;base64," + bytes.toString("base64");
+  const changes = {
+    zaloUserId: user.zaloUserId,
+    name: "Tên hiển thị mới",
+    avatar,
+    memberRegistration: { id: registrationId, tokens: [token] },
+  };
+  const images = app.locals.db.collection("images.files");
+  const before = await images.countDocuments();
+  const rejected = await request(endpoint, "PATCH", {
+    ...changes,
+    memberRegistration: { id: registrationId, tokens: [secret()] },
+  }, deviceToken);
+  assert.equal(rejected.status, 404);
+  assert.equal(await images.countDocuments(), before);
+  const personal = await request(endpoint, "POST", user, deviceToken);
+  assert.equal(personal.body.data.user.avatar, user.avatar);
+
+  const saved = await request(endpoint, "PATCH", changes, deviceToken);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.data.user.avatar, avatar);
+  assert.equal(saved.body.data.user.name, changes.name);
+  const synced = saved.body.data.memberAvatar;
+  assert.equal(synced.registrationId, registrationId);
+  assert.equal(synced.memberId, memberId);
+  assert.match(synced.avatar, /^uploads\/members\/[a-f\d-]+\.jpg$/);
+  const directory = (await request("/public/members?isBoard=true&limit=100")).body.data;
+  const member = directory.find((entry) => entry.id === memberId);
+  assert.equal(member.avatar, synced.avatar);
+  assert.equal(member.name, "Tên trong danh bạ");
+  assert.equal((await notices([token])).body.profiles[0].avatar, synced.avatar);
+  const image = await fetch(new URL("/" + synced.avatar, base));
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), bytes);
+
+  await app.locals.models.members.updateOne(
+    { _id: memberId },
+    { $set: { status: "inactive" } },
+  );
+  assert.equal((await request(endpoint, "PATCH", changes, deviceToken)).status, 409);
+  assert.equal(await images.countDocuments(), before + 1);
 });
 
 test("company founding date persists from registration through approval and profile", async () => {

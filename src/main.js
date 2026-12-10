@@ -96,6 +96,10 @@ export async function createApp({
     const localIntroductionVideos = new LocalIntroductionVideoStorage(
       uploadDirectory,
     );
+    const registrationNotifications = new RegistrationNotificationService(
+      models.registrations,
+      models.members,
+    );
     const services = {
       membershipFeeAuth: new MembershipFeeAuthService(
         models.registrations,
@@ -126,11 +130,12 @@ export async function createApp({
         config,
       ),
       members: new MembersService(models.members, imageStorage),
-      zaloSdkProfiles: new ZaloSdkProfileService(models.zaloSdkProfiles),
-      registrationNotifications: new RegistrationNotificationService(
-        models.registrations,
-        models.members,
+      zaloSdkProfiles: new ZaloSdkProfileService(
+        models.zaloSdkProfiles,
+        registrationNotifications,
+        imageStorage,
       ),
+      registrationNotifications,
       memberAccess: new MemberAccessService(
         models.members,
         config,

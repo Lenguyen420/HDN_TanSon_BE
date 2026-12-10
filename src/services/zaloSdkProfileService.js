@@ -24,8 +24,10 @@ function presentProfile(profile, zaloUserId, editable) {
 }
 
 export class ZaloSdkProfileService {
-  constructor(profiles) {
+  constructor(profiles, registrationNotifications, imageStorage) {
     this.profiles = profiles;
+    this.registrationNotifications = registrationNotifications;
+    this.imageStorage = imageStorage;
   }
   async save({ miniAppId, zaloUserId, name, avatar }, deviceToken) {
     const _id = profileKey(miniAppId, zaloUserId, deviceToken);
@@ -52,24 +54,47 @@ export class ZaloSdkProfileService {
     return presentProfile(profile, zaloUserId, Boolean(deviceToken));
   }
 
-  async edit({ miniAppId, zaloUserId, name, avatar }, deviceToken) {
+  async edit(
+    { miniAppId, zaloUserId, name, avatar, memberRegistration },
+    deviceToken,
+  ) {
     const _id = profileKey(miniAppId, zaloUserId, deviceToken);
     const changes = {
       ...(name === undefined ? {} : { displayName: name }),
       ...(avatar === undefined ? {} : { customAvatar: avatar }),
     };
-    const profile = await this.profiles
-      .findOneAndUpdate(
-        { _id },
-        { $set: changes },
-        { new: true, runValidators: true },
-      )
-      .lean();
-    if (!profile)
-      throw new NotFoundError(
-        "Chưa có hồ sơ trên thiết bị này. Vui lòng xác nhận lại thông tin Zalo.",
-      );
-    return presentProfile(profile, zaloUserId, true);
+    const editProfile = async (session) => {
+      const profile = await this.profiles
+        .findOneAndUpdate(
+          { _id },
+          { $set: changes },
+          { new: true, runValidators: true, session },
+        )
+        .lean();
+      if (!profile)
+        throw new NotFoundError(
+          "Chưa có hồ sơ trên thiết bị này. Vui lòng xác nhận lại thông tin Zalo.",
+        );
+      return presentProfile(profile, zaloUserId, true);
+    };
+    if (!memberRegistration) return editProfile();
+
+    const prepared = await this.imageStorage.prepare(avatar, "members");
+    try {
+      return await this.profiles.db.transaction(async (session) => {
+        const profile = await editProfile(session);
+        const memberAvatar =
+          await this.registrationNotifications.replaceMemberAvatar(
+            memberRegistration,
+            prepared.image,
+            session,
+          );
+        return { ...profile, memberAvatar };
+      });
+    } catch (error) {
+      await this.imageStorage.discard(prepared);
+      throw error;
+    }
   }
 
   async revokeConsent(miniAppId, zaloUserId, timestamp) {
