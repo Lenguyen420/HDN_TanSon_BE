@@ -82,7 +82,7 @@ Admin và Mini App polling mỗi 5 giây khi ứng dụng hiển thị, cập nh
 
 ## Webhook Zalo Mini App
 
-Backend nhận `POST /api/v1/webhooks/zalo-mini-app` từ Zalo Open APIs. Cấu hình `ZALO_MINI_APP_ID=629753398902689039` và `ZALO_MINI_APP_API_KEY` bằng API Key của Mini App trên môi trường backend. `ZALO_APP_ID` và `ZALO_APP_SECRET` hiện dùng cho các luồng xác thực riêng. Sau khi triển khai backend, chọn ứng dụng tương ứng trong Mini App Center, vào **Open APIs → Quản lý APIs** và lưu Webhook URL `https://behdntanson.vercel.app/api/v1/webhooks/zalo-mini-app`. [Hướng dẫn cấu hình webhook của Zalo](https://docs.zaloplatforms.com/docs/MA/openApis/open/webhook/intergration-webhook).
+Backend nhận `POST /api/v1/webhooks/zalo-mini-app` từ Zalo Open APIs. Đặt `ZALO_MINI_APP_API_KEY` bằng API Key của Mini App trên môi trường backend. Backend dùng ID mặc định của Mini App Tân Sơn là `629753398902689039` khi `ZALO_MINI_APP_ID` trống hoặc sai định dạng. `ZALO_APP_ID` và `ZALO_APP_SECRET` hiện dùng cho các luồng xác thực riêng. Sau khi triển khai backend, chọn ứng dụng tương ứng trong Mini App Center, vào **Open APIs → Quản lý APIs** và lưu Webhook URL `https://behdntanson.vercel.app/api/v1/webhooks/zalo-mini-app`. [Hướng dẫn cấu hình webhook của Zalo](https://docs.zaloplatforms.com/docs/MA/openApis/open/webhook/intergration-webhook).
 
 Webhook xác minh `X-ZEvent-Signature` theo đặc tả của Zalo và đối chiếu Mini App ID. Với `user.revoke.consent`, backend xóa hồ sơ SDK thuộc cặp Mini App ID và User ID nếu lần lưu hồ sơ diễn ra trước hoặc đúng thời điểm rút quyền. Zalo có thể gửi lại cùng sự kiện. Các bản ghi cũ chưa gắn Mini App ID, hồ sơ xác thực Zalo, hồ sơ đăng ký và hội viên vẫn theo các luồng quản lý dữ liệu tương ứng. Các sự kiện khác có chữ ký hợp lệ được xác nhận đã nhận. [Đặc tả sự kiện rút quyền](https://docs.zaloplatforms.com/docs/MA/openApis/open/webhook/eventRevokeAndRemoveUserData).
 
@@ -94,7 +94,7 @@ Endpoint không xác thực quyền sở hữu ID hoặc chứng minh việc c�
 
 Không cần chuyển VPS để dùng chế độ lưu SDK này. Deploy lại cả backend và Mini App; kiểm tra request `/public/zalo-profiles` trả HTTP 200, `verificationStatus: unverified`, `linked: false`, `member: null` và bản ghi trong Atlas → `zalo_sdk_profiles`.
 
-Mini App hiện dùng `POST /api/v1/public/zalo-profiles/me` sau khi SDK xác nhận quyền `scope.userInfo`. Body nhận `{zaloUserId, name, avatar}`. Header `Authorization: Bearer <mã thiết bị>` chứa mã ngẫu nhiên 32 byte dưới dạng 64 ký tự hex. Backend dùng `ZALO_MINI_APP_ID` từ cấu hình và lưu theo Mini App ID, Zalo User ID và giá trị băm của mã thiết bị.
+Mini App hiện dùng `POST /api/v1/public/zalo-profiles/me` sau khi SDK xác nhận quyền `scope.userInfo`. Body nhận `{zaloUserId, name, avatar}`. Header `Authorization: Bearer <mã thiết bị>` chứa mã ngẫu nhiên 32 byte dưới dạng 64 ký tự hex. Backend dùng cùng Mini App ID với webhook và lưu theo Mini App ID, Zalo User ID và giá trị băm của mã thiết bị.
 
 `PATCH /api/v1/public/zalo-profiles/me` dùng cùng mã và nhận `{zaloUserId, name?, avatar?}`. Có thể cập nhật từng trường. Ảnh mới là JPEG dạng data URL tối đa 200.000 ký tự. Khi SDK gửi lại tên và ảnh Zalo, API vẫn trả tên và ảnh đã chỉnh sửa nếu có. Mất mã khi xóa dữ liệu Mini App hoặc chuyển thiết bị sẽ tạo hồ sơ riêng. Webhook rút quyền xóa các bản ghi tương ứng của người dùng trên các thiết bị theo thời điểm sự kiện.
 

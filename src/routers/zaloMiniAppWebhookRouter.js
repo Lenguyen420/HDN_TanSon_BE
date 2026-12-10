@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
+import { getZaloMiniAppId } from "../config/zaloMiniApp.js";
 import { validateBody } from "../middlewares/validateRequest.js";
 import { HttpError } from "../utils/httpError.js";
 
@@ -18,9 +19,9 @@ const revokeConsentSchema = z.strictObject({
 export default function zaloMiniAppWebhookRouter(config, profiles) {
   const router = Router();
   router.post("/", validateBody(eventSchema), async (req, res) => {
-    const appId = config.get("ZALO_MINI_APP_ID");
+    const appId = getZaloMiniAppId(config);
     const apiKey = config.get("ZALO_MINI_APP_API_KEY");
-    if (!appId || !apiKey)
+    if (!apiKey)
       throw new HttpError(503, "Webhook Zalo Mini App chưa được cấu hình.");
 
     const signature = req.get("X-ZEvent-Signature") ?? "";

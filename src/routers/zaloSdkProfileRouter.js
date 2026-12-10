@@ -1,12 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
+import { getZaloMiniAppId } from "../config/zaloMiniApp.js";
 import { createRateLimiter } from "../middlewares/rateLimit.js";
 import { validateBody } from "../middlewares/validateRequest.js";
-import {
-  BadRequestError,
-  HttpError,
-  UnauthorizedError,
-} from "../utils/httpError.js";
+import { BadRequestError, UnauthorizedError } from "../utils/httpError.js";
 
 const schema = z.strictObject({
   miniAppId: z
@@ -68,10 +65,7 @@ export default function zaloSdkProfileRouter(services, config) {
     next();
   });
   router.post("/", validateBody(schema), async (req, res) => {
-    if (
-      req.body.miniAppId &&
-      req.body.miniAppId !== config.get("ZALO_MINI_APP_ID")
-    )
+    if (req.body.miniAppId && req.body.miniAppId !== getZaloMiniAppId(config))
       throw new BadRequestError("Mini App ID không khớp.");
     res.json({ data: await services.zaloSdkProfiles.save(req.body) });
   });
@@ -80,10 +74,7 @@ export default function zaloSdkProfileRouter(services, config) {
       req.get("Authorization") || "",
     );
     if (!match) throw new UnauthorizedError("Thiếu mã hồ sơ của thiết bị.");
-    const miniAppId = config.get("ZALO_MINI_APP_ID");
-    if (!/^\d{1,100}$/.test(miniAppId || ""))
-      throw new HttpError(503, "Máy chủ chưa cấu hình hồ sơ Mini App.");
-    res.locals.miniAppId = miniAppId;
+    res.locals.miniAppId = getZaloMiniAppId(config);
     res.locals.deviceToken = match[1];
     next();
   });

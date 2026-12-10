@@ -165,7 +165,34 @@ test("private device profile keeps partial edits across consent syncs", async ()
   assert.equal((await differentDevice.json()).data.user.name, sample.name);
 });
 
-test("signed Mini App consent revocation clears only the matching SDK profile", async () => {
+test("the Tân Sơn device profile can be saved and edited without a deployed Mini App ID", async (t) => {
+  const originalAppId = process.env.ZALO_MINI_APP_ID;
+  t.after(() => {
+    process.env.ZALO_MINI_APP_ID = originalAppId;
+  });
+  delete process.env.ZALO_MINI_APP_ID;
+
+  const token = randomBytes(32).toString("hex");
+  const saved = await deviceRequest("POST", sample, token);
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).data.user.name, sample.name);
+
+  process.env.ZALO_MINI_APP_ID = "invalid";
+  const changed = await deviceRequest(
+    "PATCH",
+    { zaloUserId: sample.zaloUserId, name: "Tên đã chỉnh" },
+    token,
+  );
+  assert.equal(changed.status, 200);
+  assert.equal((await changed.json()).data.user.name, "Tên đã chỉnh");
+
+  process.env.ZALO_MINI_APP_ID = " 123 ";
+  const anotherApp = await deviceRequest("POST", sample, token);
+  assert.equal(anotherApp.status, 200);
+  assert.equal((await anotherApp.json()).data.user.name, sample.name);
+});
+
+test("signed Mini App consent revocation clears only the matching SDK profile", async (t) => {
   const profiles = app.locals.models.zaloSdkProfiles;
   const legacy = { ...sample, zaloUserId: "813234567890123456" };
   const profileKey = miniAppId + ":" + legacy.zaloUserId;
@@ -184,6 +211,11 @@ test("signed Mini App consent revocation clears only the matching SDK profile", 
   const deviceKey =
     profileKey + ":" + createHash("sha256").update(deviceToken).digest("hex");
   const deviceProfile = await profiles.findById(deviceKey).lean();
+  const originalAppId = process.env.ZALO_MINI_APP_ID;
+  t.after(() => {
+    process.env.ZALO_MINI_APP_ID = originalAppId;
+  });
+  delete process.env.ZALO_MINI_APP_ID;
 
   const event = {
     event: "user.revoke.consent",
